@@ -341,7 +341,7 @@ function renderNow() {
     tiles.push(tile('pressure', 'Pressure', u.num('pressure', c.pressure), u.label('pressure'), sub, spark('pressure')));
   }
   if (c.rain != null) {
-    const days = state.daily.slice(-7);
+    const days = dailyNow().slice(-7);
     const week = days.reduce((a, p) => a + (p.rain || 0), 0);
     const sub = c.rainRate > 0 ? `Falling at ${u.fmt('rain', c.rainRate)} per hour`
       : days.length > 1 ? `${u.fmt('rain', week)} over ${days.length} days` : '';
@@ -421,10 +421,20 @@ const RANGES = [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']];
 // Smallest y-axis range per chart, in base units (°F, %, mph, inHg, in).
 const MIN_SPAN = { temp: 10, humidity: 20, wind: 5, pressure: 0.2, rain: 0.1 };
 
+// Daily history with today's rain taken from the live reading. Weather Underground's daily history lags:
+// it may have no entry for today yet, or only an early snapshot of it.
+function dailyNow() {
+  const d = state.daily, rain = state.current?.rain;
+  if (rain == null) return d;
+  const now = new Date(), last = d[d.length - 1];
+  if (last && new Date(last.t).toDateString() === now.toDateString()) return [...d.slice(0, -1), { ...last, rain }];
+  return [...d, { t: new Date(now).setHours(12, 0, 0, 0), rain }];
+}
+
 function renderTrends() {
   const el = $('#view-trends'), u = units(), r = state.range;
   const lineData = r === 'today' ? state.today : r === '7d' ? state.hourly : state.daily;
-  const days = r === '7d' ? state.daily.slice(-7) : state.daily;
+  const days = r === '7d' ? dailyNow().slice(-7) : dailyNow();
   const dayFmt = t => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   const timeFmt = r === 'today' ? timeShort
     : r === '7d' ? t => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric' })
