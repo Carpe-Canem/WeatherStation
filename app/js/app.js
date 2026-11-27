@@ -143,6 +143,30 @@ function valueAt(key, t) {
   return best;
 }
 
+// Readings with rain rewritten as the running total since local midnight. A station's per-reading
+// rain total can be a trailing 24 hours, which keeps yesterday's rain in today's chart until it ages
+// out. So build the day's curve from the rain that fell in each interval (the rate over the gap, or
+// the rise in the reported total if larger) and scale it to end on the live total since midnight.
+function rainToday(pts) {
+  const start = new Date().setHours(0, 0, 0, 0), total = state.current?.rain;
+  let sum = 0, prev = null;
+  const acc = pts.map(p => {
+    if (p.t < start) return null;
+    if (prev) {
+      const fromRate = p.rainRate > 0 ? p.rainRate * Math.min(p.t - prev.t, 15 * MIN) / HOUR : 0;
+      const fromRise = p.rain != null && prev.rain != null ? Math.max(0, p.rain - prev.rain) : 0;
+      sum += Math.max(fromRate, fromRise);
+    }
+    prev = p;
+    return sum;
+  });
+  const k = total == null ? 1 : sum > 0 ? total / sum : null;
+  return pts.map((p, i) => ({
+    ...p,
+    rain: acc[i] == null ? null : k != null ? acc[i] * k : p.rain == null ? null : Math.min(p.rain, total),
+  }));
+}
+
 function pressureDelta() {
   const c = state.current;
   const then = c?.pressure == null ? null : valueAt('pressure', c.t - 3 * HOUR);
@@ -308,7 +332,7 @@ function renderNow() {
     el.innerHTML = state.loading ? '<p class="empty">Loading your station</p>' : offlineCard(state.error);
     return;
   }
-  const recent = state.today.length >= 24 || state.today.length >= state.hourly.length ? state.today : state.hourly.slice(-24);
+  const recent = rainToday(state.today.length >= 24 || state.today.length >= state.hourly.length ? state.today : state.hourly.slice(-24));
   // Sparklines wait for about an hour of readings; fewer points only show noise.
   const spark = key => (recent.length >= 12 ? sparkline(recent.map(p => p[key])) : '');
   // A station without a UV sensor reports a constant zero, so only show UV once it has registered.
@@ -433,7 +457,7 @@ function dailyNow() {
 
 function renderTrends() {
   const el = $('#view-trends'), u = units(), r = state.range;
-  const lineData = r === 'today' ? state.today : r === '7d' ? state.hourly : state.daily;
+  const lineData = r === 'today' ? rainToday(state.today) : r === '7d' ? state.hourly : state.daily;
   const days = r === '7d' ? dailyNow().slice(-7) : dailyNow();
   const dayFmt = t => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   const timeFmt = r === 'today' ? timeShort
